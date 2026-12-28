@@ -9,7 +9,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
 /**
- * VILLA RO-BOT — Native Android AccessibilityService (v3 · IG PRO)
+ * VILLA RO-BOT — Native Android AccessibilityService (v4 · IG PRO)
  * Mpamorona: MAHEFANIRINA Lazaniaina jean Patrick
  */
 class VillaAccessibilityService : AccessibilityService() {
@@ -17,6 +17,7 @@ class VillaAccessibilityService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private var step = Step.IDLE
     private var retries = 0
+    private var scrollTries = 0
 
     enum class Step {
         IDLE,
@@ -50,19 +51,26 @@ class VillaAccessibilityService : AccessibilityService() {
         @Volatile var cycleCount: Int = 0
         @Volatile var startedAtMs: Long = 0L
         @Volatile var pauseUntilMs: Long = 0L
-        @Volatile var stepLabel: String = "En pause (manuel)"
+        @Volatile var stepLabel: String = "Vonona"
         @Volatile var statusText: String = "OFF"
+        @Volatile var lastSeenPkg: String = "-"
+        @Volatile var lastActionLog: String = "Tsy mbola nisy hetsika."
 
         const val TASKS_URL = "https://app.turboabonnes.com/tasks"
+        const val APP_PACKAGE = "com.villarobot.auto"
         const val IG_PACKAGE = "com.instagram.android"
         val BROWSER_PACKAGES = listOf(
             "com.android.chrome",
             "com.kiwibrowser.browser",
-            "com.lemurbrowser.exts"
+            "com.lemurbrowser.exts",
+            "com.sec.android.app.sbrowser",
+            "org.mozilla.firefox"
         )
 
         var instance: VillaAccessibilityService? = null
         var onStateChanged: (() -> Unit)? = null
+
+        fun isConnected(): Boolean = instance != null
 
         fun startAutomation(
             limit: Int,
@@ -70,7 +78,16 @@ class VillaAccessibilityService : AccessibilityService() {
             selectedMode: BotMode = mode,
             cycle: Int = cycleSize,
             pauseMin: Int = pauseMinutes
-        ) {
+        ): Boolean {
+            val svc = instance
+            if (svc == null) {
+                isRunning = false
+                statusText = "OFF"
+                stepLabel = "Velomy aloha ny Accessibilité!"
+                lastActionLog = "Tsy mandeha ny Accessibilité."
+                onStateChanged?.invoke()
+                return false
+            }
             maxTasks = limit.coerceIn(1, 100)
             maxMinutes = minutes.coerceIn(30, 60)
             mode = selectedMode
@@ -80,8 +97,9 @@ class VillaAccessibilityService : AccessibilityService() {
             isRunning = true
             statusText = "LIVE"
             if (startedAtMs == 0L) startedAtMs = System.currentTimeMillis()
-            instance?.beginLoop()
+            svc.beginLoop()
             onStateChanged?.invoke()
+            return true
         }
 
         fun togglePause() {
@@ -90,11 +108,13 @@ class VillaAccessibilityService : AccessibilityService() {
             if (isPaused) {
                 statusText = "PAUSE"
                 stepLabel = "En pause (manuel)"
+                lastActionLog = "Naato vetivety."
                 instance?.handler?.removeCallbacksAndMessages(null)
             } else {
                 statusText = "LIVE"
                 stepLabel = "Manohy indray..."
-                instance?.scheduleNextTick(600L)
+                lastActionLog = "Manohy ny asa..."
+                instance?.scheduleNextTick(700L)
             }
             onStateChanged?.invoke()
         }
@@ -105,6 +125,7 @@ class VillaAccessibilityService : AccessibilityService() {
             pauseUntilMs = 0L
             statusText = "OFF"
             stepLabel = "ARRÊTÉ"
+            lastActionLog = "Najanon'ny mpampiasa."
             instance?.handler?.removeCallbacksAndMessages(null)
             instance?.step = Step.IDLE
             onStateChanged?.invoke()
@@ -116,7 +137,8 @@ class VillaAccessibilityService : AccessibilityService() {
             cycleCount = 0
             startedAtMs = 0L
             pauseUntilMs = 0L
-            stepLabel = "En pause (manuel)"
+            stepLabel = "Vonona"
+            lastActionLog = "Naverina amin'ny 0."
             onStateChanged?.invoke()
         }
 
@@ -131,25 +153,39 @@ class VillaAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        lastActionLog = "Accessibilité mifandray tsara!"
+        onStateChanged?.invoke()
     }
 
     override fun onDestroy() {
         super.onDestroy()
         handler.removeCallbacksAndMessages(null)
         if (instance === this) instance = null
+        onStateChanged?.invoke()
+    }
+
+    private fun norm(raw: CharSequence?): String {
+        return raw?.toString()
+            ?.replace('\u2019', '\'')
+            ?.replace('\u2018', '\'')
+            ?.trim()
+            ?.lowercase()
+            .orEmpty()
     }
 
     private fun beginLoop() {
         handler.removeCallbacksAndMessages(null)
         retries = 0
+        scrollTries = 0
         pauseUntilMs = 0L
         step = Step.OPEN_TASK_ON_PLATFORM
         stepLabel = "Manokatra TurboAbonnes..."
+        lastActionLog = "Manokatra navigateur -> app.turboabonnes.com"
         openTasksInBrowser()
-        scheduleNextTick(2800L)
+        scheduleNextTick(3200L)
     }
 
-    private fun openTasksInBrowser() {
+    fun openTasksInBrowser() {
         for (pkg in BROWSER_PACKAGES) {
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(TASKS_URL)).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -168,6 +204,7 @@ class VillaAccessibilityService : AccessibilityService() {
             startActivity(anyBrowser)
         } catch (_: Exception) {
             stepLabel = "Tsy hita ny navigateur"
+            lastActionLog = "Apetraho Chrome na Lemur Browser."
             onStateChanged?.invoke()
         }
     }
@@ -182,6 +219,7 @@ class VillaAccessibilityService : AccessibilityService() {
                 step = Step.IDLE
                 statusText = "OFF"
                 stepLabel = "Vita daholo : $completedTasks/$maxTasks"
+                lastActionLog = "Vita ny tanjona!"
                 onStateChanged?.invoke()
                 return@postDelayed
             }
@@ -196,7 +234,7 @@ class VillaAccessibilityService : AccessibilityService() {
                 statusText = "PAUSE"
                 val m = (remMs / 1000L) / 60L
                 val s = (remMs / 1000L) % 60L
-                stepLabel = "$cycleSize tâches validées · Pause ${m}m${"%02d".format(s)}s"
+                stepLabel = "$cycleSize tâches · Pause ${m}m${"%02d".format(s)}s"
                 onStateChanged?.invoke()
                 scheduleNextTick(1000L)
                 return
@@ -208,31 +246,63 @@ class VillaAccessibilityService : AccessibilityService() {
                 step = Step.OPEN_TASK_ON_PLATFORM
                 openTasksInBrowser()
                 onStateChanged?.invoke()
-                scheduleNextTick(2200L)
+                scheduleNextTick(2500L)
                 return
             }
         }
 
         val root = rootInActiveWindow ?: run {
+            lastActionLog = "Miandry écran..."
+            onStateChanged?.invoke()
             scheduleNextTick(1200L)
+            return
+        }
+
+        val pkg = root.packageName?.toString().orEmpty()
+        lastSeenPkg = pkg.ifEmpty { "-" }
+
+        if (pkg == APP_PACKAGE) {
+            retries += 1
+            stepLabel = "Manokatra navigateur..."
+            lastActionLog = "Mbola ao amin'ny VILLA RO-BOT — mamindra ho Chrome..."
+            onStateChanged?.invoke()
+            if (retries >= 2) {
+                retries = 0
+                openTasksInBrowser()
+                scheduleNextTick(3200L)
+            } else {
+                scheduleNextTick(1500L)
+            }
             return
         }
 
         when (step) {
             Step.OPEN_TASK_ON_PLATFORM -> {
+                if (pkg == IG_PACKAGE) {
+                    retries = 0
+                    step = Step.CLICK_IG_ACTION
+                    stepLabel = "2. Miditra Instagram..."
+                    lastActionLog = "Efa ao anatin'ny Instagram."
+                    onStateChanged?.invoke()
+                    scheduleNextTick(1500L)
+                    return
+                }
+
                 stepLabel = "1. Mitady tâche (${mode.label})..."
                 onStateChanged?.invoke()
 
                 val targetLabels = when (mode) {
                     BotMode.FOLLOW -> listOf(
-                        "s'abonner", "suivre", "follow", "abonnement", "exécuter", "faire", "ouvrir", "open"
+                        "s'abonner", "suivre", "follow", "abonnement",
+                        "exécuter", "executer", "faire", "ouvrir", "open", "commencer", "démarrer"
                     )
                     BotMode.LIKE -> listOf(
-                        "j'aime", "like", "aimer", "exécuter", "faire", "ouvrir", "open"
+                        "j'aime", "like", "aimer",
+                        "exécuter", "executer", "faire", "ouvrir", "open", "commencer", "démarrer"
                     )
                     BotMode.BOTH -> listOf(
-                        "s'abonner", "suivre", "follow", "j'aime", "like",
-                        "exécuter", "faire", "execute", "open", "ouvrir", "commencer"
+                        "s'abonner", "suivre", "follow", "j'aime", "like", "aimer",
+                        "exécuter", "executer", "faire", "execute", "open", "ouvrir", "commencer", "démarrer"
                     )
                 }
 
@@ -240,9 +310,12 @@ class VillaAccessibilityService : AccessibilityService() {
                     root,
                     includeWords = targetLabels,
                     excludeContains = listOf(
-                        "vérifier", "check", "cancel", "annuler", "terminé",
-                        "facebook", "tiktok", "youtube", "telegram", "twitter", "x.com"
-                    )
+                        "vérifier", "verifier", "check", "verify", "cancel", "annuler",
+                        "terminé", "termine", "facebook", "tiktok", "youtube", "telegram",
+                        "twitter", "x.com", "skip", "passer", "ignorer", "déconnexion", "logout",
+                        "abonné", "following", "paramètres", "settings"
+                    ),
+                    allowContains = true
                 )
 
                 if (clickedLabel != null) {
@@ -254,31 +327,50 @@ class VillaAccessibilityService : AccessibilityService() {
                         else -> TaskKind.UNKNOWN
                     }
                     retries = 0
+                    scrollTries = 0
                     step = Step.WAIT_INSTAGRAM_LOAD
+                    lastActionLog = "Voatsindry: $clickedLabel"
                     onStateChanged?.invoke()
                     scheduleNextTick(3000L)
                 } else {
-                    retries += 1
-                    scheduleNextTick(2000L)
+                    if (scrollTries < 3 && scrollForward(root)) {
+                        scrollTries += 1
+                        lastActionLog = "Midina mitady tâche ($scrollTries/3)..."
+                        onStateChanged?.invoke()
+                        scheduleNextTick(1500L)
+                    } else {
+                        retries += 1
+                        lastActionLog = "Tsy hita ny bokotra tâche ($pkg) #$retries"
+                        onStateChanged?.invoke()
+                        if (retries >= 6) {
+                            retries = 0
+                            scrollTries = 0
+                            openTasksInBrowser()
+                        }
+                        scheduleNextTick(2200L)
+                    }
                 }
             }
 
             Step.WAIT_INSTAGRAM_LOAD -> {
-                val pkg = root.packageName?.toString().orEmpty()
                 if (pkg == IG_PACKAGE) {
                     retries = 0
                     step = Step.CLICK_IG_ACTION
                     stepLabel = "2. Miditra Instagram..."
+                    lastActionLog = "Instagram nisokatra."
                     onStateChanged?.invoke()
                     scheduleNextTick(1500L)
-                } else if (retries >= 5) {
+                } else if (retries >= 4) {
                     retries = 0
-                    step = Step.OPEN_TASK_ON_PLATFORM
-                    openTasksInBrowser()
-                    scheduleNextTick(2200L)
+                    step = Step.CLICK_IG_ACTION
+                    lastActionLog = "Andramo kitihina ao amin'ny $pkg..."
+                    onStateChanged?.invoke()
+                    scheduleNextTick(1200L)
                 } else {
                     retries += 1
-                    scheduleNextTick(1200L)
+                    lastActionLog = "Miandry Instagram ($retries/4)..."
+                    onStateChanged?.invoke()
+                    scheduleNextTick(1300L)
                 }
             }
 
@@ -300,23 +392,34 @@ class VillaAccessibilityService : AccessibilityService() {
                     includeWords = actionWords,
                     excludeContains = listOf(
                         "abonné", "following", "requested", "demandé", "unlike",
-                        "je n'aime plus", "plus", "comment", "share", "partager",
-                        "message", "contacter", "envoyer", "rechercher"
+                        "je n'aime plus", "comment", "share", "partager",
+                        "message", "contacter", "envoyer", "rechercher", "vérifier", "verifier"
                     ),
                     matchPrefix = true
                 )
-                if (clicked != null || retries >= 3) {
+                if (clicked != null) {
                     retries = 0
+                    lastActionLog = "IG voatsindry: $clicked"
                     step = Step.GO_RECENTS_BACK_TO_PLATFORM
+                    onStateChanged?.invoke()
                     scheduleNextTick(1800L)
+                } else if (retries >= 3) {
+                    retries = 0
+                    lastActionLog = "Tsy hita ny bokotra IG -> miverina TurboAbonnes."
+                    step = Step.GO_RECENTS_BACK_TO_PLATFORM
+                    onStateChanged?.invoke()
+                    scheduleNextTick(1000L)
                 } else {
                     retries += 1
+                    lastActionLog = "Mitady bokotra IG ($retries/3)..."
+                    onStateChanged?.invoke()
                     scheduleNextTick(1300L)
                 }
             }
 
             Step.GO_RECENTS_BACK_TO_PLATFORM -> {
-                stepLabel = "3. Miverina Recent Apps..."
+                stepLabel = "3. Miverina TurboAbonnes..."
+                lastActionLog = "Manindry Recent Apps..."
                 onStateChanged?.invoke()
                 performGlobalAction(GLOBAL_ACTION_RECENTS)
                 handler.postDelayed({
@@ -324,8 +427,8 @@ class VillaAccessibilityService : AccessibilityService() {
                     val recentsRoot = rootInActiveWindow
                     val switched = recentsRoot != null && clickMatchingNode(
                         recentsRoot,
-                        includeWords = listOf("turboabonnes", "chrome", "kiwi", "lemur"),
-                        excludeContains = listOf("instagram", "clear all", "tout effacer"),
+                        includeWords = listOf("turboabonnes", "chrome", "kiwi", "lemur", "internet"),
+                        excludeContains = listOf("instagram", "clear all", "tout effacer", "villa ro-bot"),
                         allowContains = true
                     ) != null
                     if (!switched) {
@@ -333,7 +436,7 @@ class VillaAccessibilityService : AccessibilityService() {
                     }
                     retries = 0
                     step = Step.CLICK_PLATFORM_VERIFY
-                    scheduleNextTick(2200L)
+                    scheduleNextTick(2400L)
                 }, 950L)
             }
 
@@ -342,19 +445,21 @@ class VillaAccessibilityService : AccessibilityService() {
                 onStateChanged?.invoke()
                 val verified = clickMatchingNode(
                     root,
-                    includeWords = listOf("vérifier", "verifier", "check", "verify", "valider", "confirmer", "ok", "hamarino"),
-                    excludeContains = listOf("annuler", "cancel", "skip", "ignorer", "passer")
+                    includeWords = listOf("vérifier", "verifier", "check", "verify", "valider", "confirmer", "hamarino"),
+                    excludeContains = listOf("annuler", "cancel", "skip", "ignorer", "passer"),
+                    allowContains = true
                 )
                 if (verified != null) {
                     completedTasks += 1
                     cycleCount += 1
                     retries = 0
+                    lastActionLog = "Validé: $verified ($completedTasks/$maxTasks)"
 
                     if (cycleCount >= cycleSize && completedTasks < maxTasks) {
                         pauseUntilMs = System.currentTimeMillis() + (pauseMinutes * 60_000L)
                         step = Step.CYCLE_PAUSE
                         statusText = "PAUSE"
-                        stepLabel = "$cycleSize tâches validées · Pause ${pauseMinutes}m..."
+                        stepLabel = "$cycleSize tâches · Pause ${pauseMinutes}m..."
                         onStateChanged?.invoke()
                         scheduleNextTick(1000L)
                     } else {
@@ -365,10 +470,14 @@ class VillaAccessibilityService : AccessibilityService() {
                     }
                 } else if (retries >= 5) {
                     retries = 0
+                    lastActionLog = "Tsy hita Vérifier -> mitady tâche vaovao."
                     step = Step.OPEN_TASK_ON_PLATFORM
+                    onStateChanged?.invoke()
                     scheduleNextTick(2000L)
                 } else {
                     retries += 1
+                    lastActionLog = "Mitady Vérifier ($retries/5)..."
+                    onStateChanged?.invoke()
                     scheduleNextTick(1500L)
                 }
             }
@@ -389,10 +498,10 @@ class VillaAccessibilityService : AccessibilityService() {
         while (stack.isNotEmpty()) {
             val node = stack.removeLast()
             if (node.isVisibleToUser) {
-                val candidates = listOfNotNull(
-                    node.text?.toString()?.trim()?.lowercase(),
-                    node.contentDescription?.toString()?.trim()?.lowercase()
-                ).filter { it.isNotEmpty() }
+                val candidates = listOf(
+                    norm(node.text),
+                    norm(node.contentDescription)
+                ).filter { it.isNotEmpty() && it.length <= 80 }
 
                 for (label in candidates) {
                     val excluded = excludeContains.any { label.contains(it) }
@@ -400,35 +509,4 @@ class VillaAccessibilityService : AccessibilityService() {
                     val matched = includeWords.any { word ->
                         when {
                             allowContains -> label.contains(word)
-                            matchPrefix -> label == word || label.startsWith("$word ")
-                            else -> label == word
-                        }
-                    }
-                    if (matched && performClickOnSelfOrParent(node)) {
-                        return label
-                    }
-                }
-            }
-            for (i in 0 until node.childCount) {
-                node.getChild(i)?.let { stack.add(it) }
-            }
-        }
-        return null
-    }
-
-    private fun performClickOnSelfOrParent(node: AccessibilityNodeInfo): Boolean {
-        var current: AccessibilityNodeInfo? = node
-        var depth = 0
-        while (current != null && depth < 6) {
-            if (current.isClickable && current.isEnabled) {
-                return current.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-            }
-            current = current.parent
-            depth += 1
-        }
-        return false
-    }
-
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
-    override fun onInterrupt() = Unit
-}
+                            matchPrefix -> label == wo
